@@ -87,6 +87,55 @@ def _decode_base64_image(data_uri: str) -> bytes:
     return raw
 
 
+def bake_material_maps(
+    maps: dict[str, np.ndarray],
+    roughness_scale: float = 1.0,
+    roughness_offset: float = 0.0,
+    normal_intensity: float = 1.0,
+    height_intensity: float = 0.06,
+) -> dict[str, np.ndarray]:
+    """Bake shader roughness, normal, and height adjustments directly into uint8 texture maps."""
+    baked: dict[str, np.ndarray] = {
+        "albedo": maps["albedo"].copy(),
+    }
+
+    # Height: scale contrast around 0.5 relative to neutral height intensity (0.06)
+    raw_h = maps["height"].astype(np.float32) / 255.0
+    if raw_h.ndim == 3:
+        raw_h = raw_h[..., 0]
+    height_ratio = height_intensity / 0.06
+    baked_h = np.clip(0.5 + (raw_h - 0.5) * height_ratio, 0.0, 1.0)
+    baked["height"] = np.rint(baked_h * 255.0).astype(np.uint8)
+
+    # Roughness: clamp(raw * scale + offset, 0.04, 1.0)
+    raw_r = maps["roughness"].astype(np.float32) / 255.0
+    if raw_r.ndim == 3:
+        raw_r = raw_r[..., 0]
+    baked_r = np.clip(raw_r * roughness_scale + roughness_offset, 0.04, 1.0)
+    baked["roughness"] = np.rint(baked_r * 255.0).astype(np.uint8)
+
+    # Normal: scale tangent-space XY by normal_intensity and renormalize
+    raw_n = (maps["normal"].astype(np.float32) / 255.0) * 2.0 - 1.0
+    raw_n[..., 0] *= normal_intensity
+    raw_n[..., 1] *= normal_intensity
+    norms = np.maximum(np.linalg.norm(raw_n, axis=-1, keepdims=True), 1e-6)
+    baked_n = (raw_n / norms) * 0.5 + 0.5
+    baked["normal"] = np.rint(np.clip(baked_n, 0.0, 1.0) * 255.0).astype(np.uint8)
+
+    return baked
+
+
+def _load_preset_maps(folder: Path) -> dict[str, np.ndarray]:
+    maps: dict[str, np.ndarray] = {}
+    for name in TEXTURE_MAP_NAMES:
+        with Image.open(folder / f"{name}.png") as img:
+            if name in ("albedo", "normal"):
+                maps[name] = np.asarray(img.convert("RGB"), dtype=np.uint8)
+            else:
+                maps[name] = np.asarray(img.convert("L"), dtype=np.uint8)
+    return maps
+
+
 class PlaygroundState:
     """Shared thread-safe server state holding directories and generated sessions."""
 
@@ -111,6 +160,7 @@ class PlaygroundState:
         size: int,
         elapsed_ms: float,
         saved_path: str | None = None,
+        settings: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         session_id = uuid.uuid4().hex[:12]
         png_cache = {k: encode_png(v) for k, v in maps.items()}
@@ -123,6 +173,7 @@ class PlaygroundState:
             "saved_path": saved_path,
             "maps": maps,
             "pngs": png_cache,
+            "settings": settings,
         }
         with self._lock:
             self._sessions[session_id] = entry
@@ -311,6 +362,10 @@ def _make_handler(state: PlaygroundState) -> type[BaseHTTPRequestHandler]:
                 self._handle_export()
                 return
 
+            if path == "/api/bake":
+                self._handle_bake()
+                return
+
             self._send_error_json(HTTPStatus.NOT_FOUND, "Unknown API endpoint.")
 
         def do_DELETE(self) -> None:
@@ -425,6 +480,11 @@ def _make_handler(state: PlaygroundState) -> type[BaseHTTPRequestHandler]:
                     for name in (*TEXTURE_MAP_NAMES, "preview"):
                         if name in entry["pngs"]:
                             zf.writestr(f"{download_stem}/{name}.png", entry["pngs"][name])
+                    if entry.get("settings"):
+                        zf.writestr(
+                            f"{download_stem}/material_settings.json",
+                            json.dumps(entry["settings"], indent=2),
+                        )
             elif source == "preset":
                 folder = (state.outputs_dir / item_id).resolve()
                 if not _is_within(folder, state.outputs_dir) or not folder.is_dir():
@@ -436,6 +496,12 @@ def _make_handler(state: PlaygroundState) -> type[BaseHTTPRequestHandler]:
                         file_path = folder / f"{name}.png"
                         if file_path.is_file():
                             zf.write(file_path, arcname=f"{download_stem}/{name}.png")
+                    settings_path = folder / "material_settings.json"
+                    if settings_path.is_file():
+                        zf.write(
+                            settings_path,
+                            arcname=f"{download_stem}/material_settings.json",
+                        )
             else:
                 self._send_error_json(HTTPStatus.BAD_REQUEST, "Unknown download source.")
                 return
@@ -571,6 +637,12 @@ def _make_handler(state: PlaygroundState) -> type[BaseHTTPRequestHandler]:
                     raise ValueError("Invalid material name.")
 
                 export_texture_maps(entry["maps"], out_dir)
+                files = [f"{m}.png" for m in (*TEXTURE_MAP_NAMES, "preview")]
+                if entry.get("settings"):
+                    (out_dir / "material_settings.json").write_text(
+                        json.dumps(entry["settings"], indent=2), encoding="utf-8"
+                    )
+                    files.append("material_settings.json")
                 try:
                     rel_path = str(out_dir.relative_to(state.root_dir)).replace("\\", "/")
                 except ValueError:
@@ -581,7 +653,7 @@ def _make_handler(state: PlaygroundState) -> type[BaseHTTPRequestHandler]:
                     {
                         "name": material_name,
                         "saved_path": rel_path,
-                        "files": [f"{m}.png" for m in (*TEXTURE_MAP_NAMES, "preview")],
+                        "files": files,
                     },
                 )
             except ValueError as exc:
@@ -589,6 +661,106 @@ def _make_handler(state: PlaygroundState) -> type[BaseHTTPRequestHandler]:
             except Exception as exc:
                 self._send_error_json(
                     HTTPStatus.INTERNAL_SERVER_ERROR, f"Export error: {exc}"
+                )
+
+        def _handle_bake(self) -> None:
+            try:
+                body = self._read_json_body()
+                source = str(body.get("source", "")).strip()
+                item_id = str(body.get("id", "")).strip()
+                if source not in ("preset", "session") or not item_id:
+                    raise ValueError("Provide valid 'source' ('preset' or 'session') and 'id'.")
+
+                if source == "session":
+                    entry = state.get_session(item_id)
+                    if entry is None:
+                        self._send_error_json(
+                            HTTPStatus.NOT_FOUND, "Session expired or not found."
+                        )
+                        return
+                    src_maps = entry["maps"]
+                    base_name = entry["name"]
+                else:
+                    if "/" in item_id or "\\" in item_id or item_id in (".", ".."):
+                        raise ValueError("Invalid preset id.")
+                    folder = (state.outputs_dir / item_id).resolve()
+                    if not _is_within(folder, state.outputs_dir) or not folder.is_dir():
+                        self._send_error_json(HTTPStatus.NOT_FOUND, "Preset not found.")
+                        return
+                    src_maps = _load_preset_maps(folder)
+                    base_name = folder.name
+
+                roughness_scale = float(body.get("roughness_scale", 1.0))
+                roughness_offset = float(body.get("roughness_offset", 0.0))
+                normal_intensity = float(body.get("normal_intensity", 1.0))
+                height_intensity = float(body.get("height_intensity", 0.1))
+                uv_scale = float(body.get("uv_scale", 1.0))
+                metallic = float(body.get("metallic", 0.0))
+
+                if roughness_scale < 0 or normal_intensity < 0:
+                    raise ValueError("roughness_scale and normal_intensity must be non-negative.")
+
+                start = time.perf_counter()
+                baked_maps = bake_material_maps(
+                    src_maps,
+                    roughness_scale=roughness_scale,
+                    roughness_offset=roughness_offset,
+                    normal_intensity=normal_intensity,
+                    height_intensity=height_intensity,
+                )
+                elapsed_ms = (time.perf_counter() - start) * 1000.0
+
+                default_baked = (
+                    base_name if base_name.endswith("_baked") else f"{base_name}_baked"
+                )
+                material_name = sanitize_name(
+                    str(body.get("name") or default_baked), fallback=default_baked
+                )
+                size = int(baked_maps["albedo"].shape[0])
+                settings = {
+                    "baked_from": base_name,
+                    "baked_roughness_scale": roughness_scale,
+                    "baked_roughness_offset": roughness_offset,
+                    "baked_normal_intensity": normal_intensity,
+                    "height_intensity": height_intensity,
+                    "uv_scale": uv_scale,
+                    "metallic": metallic,
+                    "blender_notes": {
+                        "albedo": "sRGB -> Principled BSDF Base Color",
+                        "roughness": "Non-Color -> Principled BSDF Roughness (already baked)",
+                        "normal": "Non-Color -> Normal Map (Strength 1.0, OpenGL +Y) -> Normal",
+                        "height": f"Non-Color -> Displacement (Scale {height_intensity})",
+                    },
+                }
+
+                new_entry = state.store_session(
+                    name=material_name,
+                    maps=baked_maps,
+                    size=size,
+                    elapsed_ms=elapsed_ms,
+                    settings=settings,
+                )
+                sid = new_entry["id"]
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "id": sid,
+                        "name": new_entry["name"],
+                        "source": "session",
+                        "size": size,
+                        "elapsed_ms": new_entry["elapsed_ms"],
+                        "maps": {
+                            m: f"/api/session/{sid}/{m}.png" for m in TEXTURE_MAP_NAMES
+                        },
+                        "preview": f"/api/session/{sid}/preview.png",
+                        "download_url": f"/api/download/session/{sid}.zip",
+                    },
+                )
+            except ValueError as exc:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, str(exc))
+            except Exception as exc:
+                self._send_error_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR, f"Bake error: {exc}"
                 )
 
     return PlaygroundRequestHandler

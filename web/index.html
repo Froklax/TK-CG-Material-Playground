@@ -13,14 +13,14 @@
 
       <span class="sep"></span>
 
-      <label class="tb-label">Mesh</label>
+      <label class="tb-label">Mesh:</label>
       <div class="btn-group" id="shapeSelector">
         <button type="button" class="seg-btn active" data-shape="sphere">Sphere</button>
         <button type="button" class="seg-btn" data-shape="cube">Cube</button>
         <button type="button" class="seg-btn" data-shape="plane">Plane</button>
       </div>
 
-      <label class="tb-label" for="viewModeSelect">Display</label>
+      <label class="tb-label" for="viewModeSelect">Display:</label>
       <select id="viewModeSelect">
         <option value="0" selected>Shaded</option>
         <option value="1">Albedo</option>
@@ -32,9 +32,17 @@
 
       <span class="sep"></span>
 
+      <label class="tb-label">Toggle:</label>
       <button type="button" id="toggleWireframe" class="chip-btn">Wireframe</button>
       <button type="button" id="toggleGrid" class="chip-btn active">Grid</button>
       <button type="button" id="toggleGizmos" class="chip-btn active">Lights</button>
+
+      <span class="spacer"></span>
+
+      <div class="btn-group">
+        <button type="button" id="btnUndo" class="seg-btn" title="Undo (Ctrl+Z)" disabled>↶</button>
+        <button type="button" id="btnRedo" class="seg-btn" title="Redo (Ctrl+Shift+Z)" disabled>↷</button>
+      </div>
       <button type="button" id="btnResetView" class="chip-btn">Reset view</button>
     </header>
 
@@ -55,7 +63,8 @@
           <div class="body">
             <div id="dropZone" class="drop-zone" tabindex="0">
               <input type="file" id="photoInput" accept="image/jpeg,image/png,image/webp,image/bmp" hidden />
-              Open image… <span class="note">(or drop a file here)</span>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg>
+              <span>Open image <span class="note">(or drop a file)</span></span>
             </div>
 
             <div class="row row-2">
@@ -71,11 +80,6 @@
                 <span id="cropReadout" class="mono">—</span>
                 <button type="button" id="btnResetCrop" class="link-btn">Reset crop</button>
               </div>
-            </div>
-
-            <div class="row row-2">
-              <label for="materialNameInput">Name</label>
-              <input id="materialNameInput" type="text" placeholder="material" />
             </div>
 
             <div class="row row-2">
@@ -102,8 +106,27 @@
         </details>
 
         <details open>
+          <summary>Export</summary>
+          <div class="body">
+            <div class="row row-2">
+              <label for="materialNameInput">Name</label>
+              <input id="materialNameInput" type="text" placeholder="material" />
+            </div>
+            <div class="btn-row">
+              <button type="button" id="btnSaveOutputs" class="btn" disabled>Save to outputs/</button>
+              <a id="btnDownloadZip" class="btn disabled" href="#" download>Download .zip</a>
+            </div>
+            <div id="exportStatus" class="status-line"></div>
+          </div>
+        </details>
+
+        <details open>
           <summary>Maps</summary>
           <div class="body">
+            <div class="btn-group full" id="lightingModeSelector">
+              <button type="button" class="seg-btn active" data-unlit="false">Lit</button>
+              <button type="button" class="seg-btn" data-unlit="true">Unlit</button>
+            </div>
             <div class="maps">
               <button type="button" class="map-card active" data-map="albedo" title="Toggle albedo map on mesh">
                 <img id="thumbAlbedo" alt="" /><span>albedo</span>
@@ -118,11 +141,6 @@
                 <img id="thumbRoughness" alt="" /><span>roughness</span>
               </button>
             </div>
-            <div class="btn-row">
-              <button type="button" id="btnSaveOutputs" class="btn" disabled>Save to outputs/</button>
-              <a id="btnDownloadZip" class="btn disabled" href="#" download>Download .zip</a>
-            </div>
-            <div id="exportStatus" class="status-line"></div>
           </div>
         </details>
       </aside>
@@ -154,27 +172,27 @@
       <!-- Right panel -->
       <aside class="panel">
         <details open>
-          <summary>Material</summary>
+          <summary>Material Parameters</summary>
           <div class="body">
             <div class="row" title="Multiplies the roughness map (lower = glossier, higher = rougher)">
               <label for="ctrlRoughnessScale">Roughness ×</label>
-              <input type="range" id="ctrlRoughnessScale" min="0" max="4" step="0.02" value="2.00" />
-              <output id="ctrlRoughnessScaleVal">2.00</output>
+              <input type="range" id="ctrlRoughnessScale" min="0" max="4" step="0.02" value="1.00" />
+              <output id="ctrlRoughnessScaleVal">1.00</output>
             </div>
             <div class="row" title="Adds or subtracts a flat shift to roughness (- = shinier, + = more matte)">
               <label for="ctrlRoughnessOffset">Roughness +</label>
-              <input type="range" id="ctrlRoughnessOffset" min="-1" max="1" step="0.02" value="0.50" />
-              <output id="ctrlRoughnessOffsetVal">0.50</output>
+              <input type="range" id="ctrlRoughnessOffset" min="-1" max="1" step="0.02" value="0.00" />
+              <output id="ctrlRoughnessOffsetVal">0.00</output>
             </div>
             <div class="row">
               <label for="ctrlNormalIntensity">Normal</label>
-              <input type="range" id="ctrlNormalIntensity" min="0" max="3" step="0.05" value="0.50" />
-              <output id="ctrlNormalIntensityVal">0.50</output>
+              <input type="range" id="ctrlNormalIntensity" min="0" max="3" step="0.05" value="1.00" />
+              <output id="ctrlNormalIntensityVal">1.00</output>
             </div>
             <div class="row">
               <label for="ctrlHeightIntensity">Height</label>
-              <input type="range" id="ctrlHeightIntensity" min="0" max="0.25" step="0.005" value="0.100" />
-              <output id="ctrlHeightIntensityVal">0.100</output>
+              <input type="range" id="ctrlHeightIntensity" min="0" max="0.25" step="0.005" value="0.060" />
+              <output id="ctrlHeightIntensityVal">0.060</output>
             </div>
             <div class="row row-2">
               <label for="ctrlHeightMode">Height as</label>
@@ -194,7 +212,9 @@
               <input type="range" id="ctrlMetallic" min="0" max="1" step="0.02" value="0.00" />
               <output id="ctrlMetallicVal">0.00</output>
             </div>
-            <button type="button" id="btnResetMaterial" class="link-btn">Reset material</button>
+            <button type="button" id="btnResetMaterial" class="link-btn">Reset parameters</button>
+            <button type="button" id="btnBakeMaterial" class="btn" disabled>Bake parameters to material</button>
+            <div id="bakeStatus" class="status-line"></div>
           </div>
         </details>
 
@@ -267,6 +287,7 @@
               <output id="ctrlObjRollVal">0°</output>
             </div>
             <label class="check"><input type="checkbox" id="ctrlAutoRotate" /> Auto-rotate</label>
+            <label class="check"><input type="checkbox" id="ctrlGlobalAxis" /> Global axis rotation</label>
             <label class="check"><input type="checkbox" id="ctrlInvertX" /> Invert X rotation</label>
             <label class="check"><input type="checkbox" id="ctrlInvertY" /> Invert Y rotation</label>
             <button type="button" id="btnResetObject" class="link-btn">Reset rotation</button>

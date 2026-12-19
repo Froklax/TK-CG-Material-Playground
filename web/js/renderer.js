@@ -207,7 +207,8 @@ export class PBRRenderer {
     // Scene state
     this.state = {
       shape: "sphere", // sphere | cube | plane
-      viewMode: 0, // 0=PBR, 1=Albedo, 2=Normal, 3=Height, 4=Roughness, 5=WorldNormal
+      viewMode: 0, // 0=Shaded, 1=Albedo, 2=Normal, 3=Height, 4=Roughness, 5=WorldNormal
+      unlit: false,
       showWireframe: false,
       showGrid: true,
       showLightGizmos: true,
@@ -217,6 +218,7 @@ export class PBRRenderer {
       animateKeyLight: false,
       invertRotateX: false,
       invertRotateY: false,
+      globalAxisRotate: false,
 
       camera: {
         azimuth: 24,
@@ -231,10 +233,10 @@ export class PBRRenderer {
       },
       objectMatrix: mat4Identity(),
       material: {
-        roughnessScale: 2.0,
-        roughnessOffset: 0.5,
-        normalIntensity: 0.5,
-        heightIntensity: 0.1,
+        roughnessScale: 1.0,
+        roughnessOffset: 0.0,
+        normalIntensity: 1.0,
+        heightIntensity: 0.06,
         heightMode: "both", // both | displacement | parallax
         uvScale: 1.0,
         metallic: 0.0,
@@ -600,6 +602,7 @@ export class PBRRenderer {
 
       if (this._dragMode === "light") {
         this._dragLightToCursor(ndc.x, ndc.y, this._dragLightIndex);
+        this._dragMoved = true;
       } else if (this._dragMode === "pan") {
         const cam = this.state.camera;
         const viewDir = vec3Normalize(vec3Sub(cam.target, this._cameraPos));
@@ -621,19 +624,25 @@ export class PBRRenderer {
           82
         );
       } else if (this._dragMode === "object") {
-        // Rotate relative to current camera's screen-up and screen-right axes
+        // Rotate around either fixed global axes or current camera's screen-up / screen-right axes
         const signX = this.state.invertRotateX ? -1 : 1;
         const signY = this.state.invertRotateY ? -1 : 1;
-        const cam = this.state.camera;
-        const forward = vec3Normalize(vec3Sub(cam.target, this._cameraPos));
-        const camRight = vec3Normalize(vec3Cross(forward, [0, 1, 0]));
-        const camUp = vec3Normalize(vec3Cross(camRight, forward));
+        let upAxis, rightAxis;
+        if (this.state.globalAxisRotate) {
+          upAxis = [0, 1, 0];
+          rightAxis = [1, 0, 0];
+        } else {
+          const cam = this.state.camera;
+          const forward = vec3Normalize(vec3Sub(cam.target, this._cameraPos));
+          rightAxis = vec3Normalize(vec3Cross(forward, [0, 1, 0]));
+          upAxis = vec3Normalize(vec3Cross(rightAxis, forward));
+        }
 
         const angleUp = dx * 0.5 * DEG2RAD * signX;
         const angleRight = dy * 0.45 * DEG2RAD * signY;
         const deltaRot = mat4Multiply(
-          mat4FromAxisAngle(camRight, angleRight),
-          mat4FromAxisAngle(camUp, angleUp)
+          mat4FromAxisAngle(rightAxis, angleRight),
+          mat4FromAxisAngle(upAxis, angleUp)
         );
         this.state.objectMatrix = mat4Multiply(deltaRot, this.state.objectMatrix);
 
@@ -641,6 +650,7 @@ export class PBRRenderer {
         this.state.object.yaw = euler.yaw;
         this.state.object.pitch = euler.pitch;
         this.state.object.roll = euler.roll;
+        this._dragMoved = true;
         if (this.callbacks.onObjectRotationChanged) {
           this.callbacks.onObjectRotationChanged(this.state.object);
         }
@@ -648,11 +658,19 @@ export class PBRRenderer {
     });
 
     const endDrag = () => {
+      const finishedMode = this._dragMode;
+      const moved = this._dragMoved;
       this._dragMode = null;
+      this._dragMoved = false;
       this._dragLightIndex = -1;
       canvas.style.cursor = this._hoveredLightIndex !== -1 ? "pointer" : "grab";
       if (this.callbacks.onEffectiveInteractionMode) {
         this.callbacks.onEffectiveInteractionMode(this.state.interactionMode);
+      }
+      if (moved && (finishedMode === "object" || finishedMode === "light")) {
+        if (this.callbacks.onInteractionEnd) {
+          this.callbacks.onInteractionEnd(finishedMode);
+        }
       }
     };
     canvas.addEventListener("pointerup", endDrag);
@@ -696,6 +714,9 @@ export class PBRRenderer {
     canvas.addEventListener("dblclick", () => {
       this.resetCamera();
       this.resetObject();
+      if (this.callbacks.onInteractionEnd) {
+        this.callbacks.onInteractionEnd("reset");
+      }
     });
 
     this._resizeObserver = new ResizeObserver(() => this.resize());
@@ -844,9 +865,22 @@ export class PBRRenderer {
     gl.uniform1f(this.pbrU.u_parallaxScale, parallaxScale);
     gl.uniform1f(this.pbrU.u_heightIntensity, activeHeight);
     gl.uniform1f(this.pbrU.u_metallic, mat.metallic);
+    let shaderViewMode = this.state.viewMode;
+    if (shaderViewMode === 0 && this.state.unlit) {
+      if (!enabled.albedo && !enabled.height && enabled.normal && !enabled.roughness) {
+        shaderViewMode = 2;
+      } else if (!enabled.albedo && enabled.height && !enabled.normal && !enabled.roughness) {
+        shaderViewMode = 3;
+      } else if (!enabled.albedo && !enabled.height && !enabled.normal && enabled.roughness) {
+        shaderViewMode = 4;
+      } else {
+        shaderViewMode = 1;
+      }
+    }
+
     gl.uniform1f(this.pbrU.u_ambientIntensity, this.state.ambientIntensity);
     gl.uniform1f(this.pbrU.u_exposure, this.state.exposure);
-    gl.uniform1i(this.pbrU.u_viewMode, this.state.viewMode);
+    gl.uniform1i(this.pbrU.u_viewMode, shaderViewMode);
     gl.uniform4f(
       this.pbrU.u_mapEnabled,
       enabled.albedo ? 1.0 : 0.0,

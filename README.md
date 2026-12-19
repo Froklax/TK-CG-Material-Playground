@@ -231,13 +231,22 @@ By default, the server starts at `http://127.0.0.1:8000` and opens your browser 
 
 ### Playground capabilities
 
-- **3D objects**: Switch between procedural high-resolution **Sphere**, **Beveled Cube**, and **Plane** meshes with optional wireframe overlay and floor grid.
-- **Custom PBR shader (GLSL ES 3.00)**: Implements Cook-Torrance microfacet BRDF (GGX normal distribution, Smith-Schlick GGX geometry, Fresnel-Schlick), tangent-space normal mapping (+Y OpenGL convention), height-map vertex displacement and Parallax Occlusion Mapping (POM), procedural studio IBL ambient, ACES filmic tone mapping, and linear-to-sRGB encoding.
-- **Interactive controls**:
-  - **Camera & object**: Drag to orbit camera or rotate the 3D object (toggleable or via Right-drag / `Shift`+drag), scroll to zoom, double-click to reset, plus object yaw/pitch/roll sliders and auto-rotate.
-  - **Interactive lighting**: Three studio lights (Key, Fill, Rim) with color, intensity, azimuth, elevation, distance, key-light orbit animation, and **direct 3D dragging** of glowing light orbs inside the viewport.
-  - **Real-time material parameters**: Roughness scale/offset, normal intensity, height intensity & mode, UV tiling (1×–4×), metallic, and individual map inspection view modes.
-- **Integrated texture pipeline**: Upload any photograph (or pick a sample from `inputs/`), adjust an interactive square crop directly on the photo, configure resolution / lighting normalization / seamless tiling / normal strength, generate & apply the maps live via `src.pipeline.generate_texture_maps`, and export to `outputs/textures/` or download a `.zip` bundle.
+- **3D meshes & overlays**: Switch between procedural high-resolution **Sphere**, watertight **Beveled Cube**, and horizontal **Plane** meshes, with toggles for **Wireframe**, **Grid**, and **Light orbs**.
+- **Custom PBR shader (GLSL ES 3.00)**: Implements Cook-Torrance microfacet BRDF (GGX normal distribution, Smith-Schlick GGX geometry, Fresnel-Schlick), tangent-space normal mapping (+Y OpenGL convention), smoothed outward height-map vertex displacement, offset-limited Parallax Occlusion Mapping (POM) with explicit UV gradients, height-based cavity AO, procedural studio IBL ambient, ACES filmic tone mapping, and linear-to-sRGB encoding.
+- **Camera & object controls**:
+  - **Orbit & pan**: Left-drag to orbit camera, Middle-drag (or `Ctrl`+Left-drag) to pan, scroll wheel for **Blender-style zoom to mouse position**, and double-click or **Reset view** to recenter.
+  - **Object rotation**: Right-drag, `Shift`+Left-drag, or toggle **Orbit / Rotate** to spin the object using camera-relative trackball rotation (with **Global axis**, **Invert X / Y**, **Auto-rotate**, and Yaw/Pitch/Roll sliders).
+- **Interactive lighting**: Three studio lights (**Key**, **Fill**, **Rim**) with color, intensity, azimuth, elevation, distance, key-light orbit animation, **Ambient / Exposure**, and **direct 3D dragging** of glowing light orbs inside the viewport.
+- **Material parameters & baking**:
+  - Real-time sliders for **Roughness ×** (`0`–`4`), **Roughness +** (`-1`–`1`), **Normal**, **Height** & height mode (`Displace + parallax`, `Displacement`, `Parallax only`), **Tiling** (`1×`–`4×`), and **Metallic**, with per-setting `↺` reset buttons.
+  - **Bake parameters to material**: Bakes roughness, normal, and height adjustments directly into the PNG maps (plus `material_settings.json` with Blender shader notes) for plug-and-play export.
+- **Maps & display inspection**:
+  - Multi-select **Maps** toggles (`albedo`, `height`, `normal`, `roughness`) to enable/disable individual maps in the PBR shader, a **Lit / Unlit** toggle, and a **Display** debug dropdown (`Shaded`, `Albedo`, `Normal (tangent)`, `Height`, `Roughness`, `Normal (world)`).
+- **Integrated pipeline, library & history**:
+  - **Materials**: Browse, load, or delete saved material folders in `outputs/textures/`.
+  - **Generate from photo**: Drag-and-drop/upload a photo or choose a sample from `inputs/`, adjust an interactive square crop, configure size / normal strength / lighting normalization / tiling, and generate live via `src.pipeline.generate_texture_maps`.
+  - **Export**: Rename and save directly to `outputs/textures/<name>/` or download a `.zip` bundle.
+  - **Undo / Redo**: Full snapshot history (`Ctrl+Z`, `Ctrl+Shift+Z` / `Ctrl+Y`, and toolbar buttons) across parameter edits, baking, rotations, lighting, map toggles, and material changes.
 
 ## 8. Methods and limitations
 

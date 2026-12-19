@@ -176,6 +176,28 @@ class PlaygroundServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(result["size"], 32)
 
+        # Bake shader parameters into the preset and verify baked maps + settings JSON in ZIP
+        st, baked = self._post_json(
+            "/api/bake",
+            {
+                "source": "preset",
+                "id": "sample_preset",
+                "roughness_scale": 2.0,
+                "roughness_offset": 0.5,
+                "normal_intensity": 0.5,
+                "height_intensity": 0.1,
+            },
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(baked["name"], "sample_preset_baked")
+        st, baked_zip, _ = self._get(baked["download_url"])
+        self.assertEqual(st, 200)
+        with zipfile.ZipFile(io.BytesIO(baked_zip)) as zf:
+            names = {Path(n).name for n in zf.namelist()}
+            self.assertIn("material_settings.json", names)
+            self.assertIn("roughness.png", names)
+            self.assertIn("normal.png", names)
+
     def test_rejects_invalid_requests(self) -> None:
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self._post_json("/api/generate", {"size": 8})

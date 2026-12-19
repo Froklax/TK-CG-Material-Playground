@@ -20,6 +20,175 @@ const photoSource = {
 // Active loaded material metadata
 let activeMaterial = null;
 
+const NEUTRAL_MATERIAL = {
+  roughnessScale: 1.0,
+  roughnessOffset: 0.0,
+  normalIntensity: 1.0,
+  heightIntensity: 0.06,
+  heightMode: "both",
+  uvScale: 1.0,
+  metallic: 0.0,
+};
+
+// Undo / Redo snapshot history
+const MAX_HISTORY = 80;
+const undoStack = [];
+const redoStack = [];
+let isRestoringHistory = false;
+
+function captureSnapshot() {
+  const s = renderer.state;
+  return {
+    shape: s.shape,
+    viewMode: s.viewMode,
+    unlit: s.unlit,
+    showWireframe: s.showWireframe,
+    showGrid: s.showGrid,
+    showLightGizmos: s.showLightGizmos,
+    interactionMode: s.interactionMode,
+    autoRotate: s.autoRotate,
+    animateKeyLight: s.animateKeyLight,
+    invertRotateX: s.invertRotateX,
+    invertRotateY: s.invertRotateY,
+    globalAxisRotate: s.globalAxisRotate,
+    ambientIntensity: s.ambientIntensity,
+    exposure: s.exposure,
+    selectedLight: s.selectedLight,
+    material: { ...s.material },
+    enabledMaps: { ...s.enabledMaps },
+    lights: s.lights.map((l) => ({ ...l })),
+    object: { ...s.object },
+    objectMatrix: Array.from(s.objectMatrix),
+    activeMaterial: activeMaterial
+      ? JSON.parse(JSON.stringify(activeMaterial))
+      : null,
+    materialNameInput: $("materialNameInput").value,
+  };
+}
+
+function updateHistoryButtons() {
+  $("btnUndo").disabled = undoStack.length <= 1;
+  $("btnRedo").disabled = redoStack.length === 0;
+}
+
+function pushHistory() {
+  if (isRestoringHistory || !renderer) return;
+  const snap = captureSnapshot();
+  const serialized = JSON.stringify(snap);
+  if (undoStack.length > 0 && undoStack[undoStack.length - 1].key === serialized) {
+    return;
+  }
+  undoStack.push({ snap, key: serialized });
+  if (undoStack.length > MAX_HISTORY) {
+    undoStack.shift();
+  }
+  redoStack.length = 0;
+  updateHistoryButtons();
+}
+
+async function restoreSnapshot(snap) {
+  isRestoringHistory = true;
+  try {
+    const s = renderer.state;
+    s.shape = snap.shape;
+    s.viewMode = Number(snap.viewMode || 0);
+    s.unlit = Boolean(snap.unlit);
+    s.showWireframe = snap.showWireframe;
+    s.showGrid = snap.showGrid;
+    s.showLightGizmos = snap.showLightGizmos;
+    s.interactionMode = snap.interactionMode;
+    s.autoRotate = snap.autoRotate;
+    s.animateKeyLight = snap.animateKeyLight;
+    s.invertRotateX = snap.invertRotateX;
+    s.invertRotateY = snap.invertRotateY;
+    s.globalAxisRotate = snap.globalAxisRotate;
+    s.ambientIntensity = snap.ambientIntensity;
+    s.exposure = snap.exposure;
+    s.selectedLight = snap.selectedLight;
+    Object.assign(s.material, snap.material);
+    Object.assign(s.enabledMaps, snap.enabledMaps);
+    s.lights = snap.lights.map((l) => ({ ...l }));
+    Object.assign(s.object, snap.object);
+    s.objectMatrix = new Float32Array(snap.objectMatrix);
+
+    // Sync toolbar & checkboxes
+    document.querySelectorAll("#shapeSelector .seg-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.shape === s.shape);
+    });
+    $("viewModeSelect").value = String(s.viewMode);
+    syncLightingModeUI(s.unlit);
+    $("toggleWireframe").classList.toggle("active", s.showWireframe);
+    $("toggleGrid").classList.toggle("active", s.showGrid);
+    $("toggleGizmos").classList.toggle("active", s.showLightGizmos);
+    syncInteractionModeUI(s.interactionMode);
+
+    $("ctrlAnimateLight").checked = s.animateKeyLight;
+    $("ctrlAmbient").value = s.ambientIntensity;
+    $("ctrlAmbientVal").textContent = s.ambientIntensity.toFixed(2);
+    $("ctrlExposure").value = s.exposure;
+    $("ctrlExposureVal").textContent = s.exposure.toFixed(2);
+    $("ctrlAutoRotate").checked = s.autoRotate;
+    $("ctrlGlobalAxis").checked = s.globalAxisRotate;
+    $("ctrlInvertX").checked = s.invertRotateX;
+    $("ctrlInvertY").checked = s.invertRotateY;
+    $("materialNameInput").value = snap.materialNameInput || "";
+
+    syncMaterialControlsFromState();
+    syncLightControlsFromState(s.selectedLight);
+    syncObjectControlsFromState(s.object);
+    syncMapCardSelection();
+
+    const prevKey = activeMaterial
+      ? `${activeMaterial.source}:${activeMaterial.id}`
+      : "";
+    const nextKey = snap.activeMaterial
+      ? `${snap.activeMaterial.source}:${snap.activeMaterial.id}`
+      : "";
+    if (snap.activeMaterial && prevKey !== nextKey) {
+      await applyMaterial(snap.activeMaterial);
+    }
+
+    updateAllResetButtons();
+    updateBakeButtonState();
+  } finally {
+    isRestoringHistory = false;
+    updateHistoryButtons();
+  }
+}
+
+async function undo() {
+  if (undoStack.length <= 1) return;
+  const current = undoStack.pop();
+  redoStack.push(current);
+  await restoreSnapshot(undoStack[undoStack.length - 1].snap);
+}
+
+async function redo() {
+  if (redoStack.length === 0) return;
+  const next = redoStack.pop();
+  undoStack.push(next);
+  await restoreSnapshot(next.snap);
+}
+
+function updateBakeButtonState() {
+  const btn = $("btnBakeMaterial");
+  if (!btn || !renderer) return;
+  if (!activeMaterial) {
+    btn.disabled = true;
+    return;
+  }
+  const m = renderer.state.material;
+  const isNeutral =
+    Math.abs(m.roughnessScale - NEUTRAL_MATERIAL.roughnessScale) < 1e-4 &&
+    Math.abs(m.roughnessOffset - NEUTRAL_MATERIAL.roughnessOffset) < 1e-4 &&
+    Math.abs(m.normalIntensity - NEUTRAL_MATERIAL.normalIntensity) < 1e-4 &&
+    Math.abs(m.heightIntensity - NEUTRAL_MATERIAL.heightIntensity) < 1e-4 &&
+    m.heightMode === NEUTRAL_MATERIAL.heightMode &&
+    Math.abs(m.uvScale - NEUTRAL_MATERIAL.uvScale) < 1e-4 &&
+    Math.abs(m.metallic - NEUTRAL_MATERIAL.metallic) < 1e-4;
+  btn.disabled = isNeutral;
+}
+
 // Per-setting reset button entries populated on init
 const resetEntries = [];
 
@@ -97,6 +266,8 @@ function initSettingResets() {
         setControlValue(el, getDefault());
       }
       updateAllResetButtons();
+      updateBakeButtonState();
+      pushHistory();
     });
 
     host.appendChild(btn);
@@ -116,13 +287,13 @@ function initSettingResets() {
   register([{ id: "optSeamless", getDefault: () => true }]);
 
   // Material settings
-  register([{ id: "ctrlRoughnessScale", getDefault: () => 2.0 }]);
-  register([{ id: "ctrlRoughnessOffset", getDefault: () => 0.5 }]);
-  register([{ id: "ctrlNormalIntensity", getDefault: () => 0.5 }]);
-  register([{ id: "ctrlHeightIntensity", getDefault: () => 0.1 }]);
-  register([{ id: "ctrlHeightMode", getDefault: () => "both" }]);
-  register([{ id: "ctrlUvScale", getDefault: () => 1.0 }]);
-  register([{ id: "ctrlMetallic", getDefault: () => 0.0 }]);
+  register([{ id: "ctrlRoughnessScale", getDefault: () => NEUTRAL_MATERIAL.roughnessScale }]);
+  register([{ id: "ctrlRoughnessOffset", getDefault: () => NEUTRAL_MATERIAL.roughnessOffset }]);
+  register([{ id: "ctrlNormalIntensity", getDefault: () => NEUTRAL_MATERIAL.normalIntensity }]);
+  register([{ id: "ctrlHeightIntensity", getDefault: () => NEUTRAL_MATERIAL.heightIntensity }]);
+  register([{ id: "ctrlHeightMode", getDefault: () => NEUTRAL_MATERIAL.heightMode }]);
+  register([{ id: "ctrlUvScale", getDefault: () => NEUTRAL_MATERIAL.uvScale }]);
+  register([{ id: "ctrlMetallic", getDefault: () => NEUTRAL_MATERIAL.metallic }]);
 
   // Selected light settings (compared against the selected light's own defaults)
   const curDefaultLight = () => defaultLights[renderer.state.selectedLight];
@@ -145,6 +316,7 @@ function initSettingResets() {
   register([{ id: "ctrlObjPitch", getDefault: () => 0 }]);
   register([{ id: "ctrlObjRoll", getDefault: () => 0 }]);
   register([{ id: "ctrlAutoRotate", getDefault: () => false }]);
+  register([{ id: "ctrlGlobalAxis", getDefault: () => false }]);
   register([{ id: "ctrlInvertX", getDefault: () => false }]);
   register([{ id: "ctrlInvertY", getDefault: () => false }]);
 
@@ -223,12 +395,21 @@ function syncMaterialControlsFromState() {
   $("ctrlMetallic").value = m.metallic;
   $("ctrlMetallicVal").textContent = m.metallic.toFixed(2);
   updateAllResetButtons();
+  updateBakeButtonState();
 }
 
 function syncInteractionModeUI(mode) {
   document
     .querySelectorAll("#interactionModeSelector .seg-btn")
     .forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
+}
+
+function syncLightingModeUI(unlit) {
+  document
+    .querySelectorAll("#lightingModeSelector .seg-btn")
+    .forEach((b) =>
+      b.classList.toggle("active", (b.dataset.unlit === "true") === Boolean(unlit))
+    );
 }
 
 function syncMapCardSelection() {
@@ -256,6 +437,7 @@ async function applyMaterial(material) {
   $("thumbRoughness").src = urls.roughness;
 
   $("hudMaterialName").textContent = material.name;
+  $("materialNameInput").value = material.name || "";
   $("hudResolution").textContent = material.size
     ? `${material.size} × ${material.size}`
     : "Texture";
@@ -283,6 +465,7 @@ async function applyMaterial(material) {
   });
 
   await renderer.loadTextureSet(urls);
+  updateBakeButtonState();
 }
 
 async function refreshPresets(loadFirstIfEmpty = false) {
@@ -317,9 +500,11 @@ async function refreshPresets(loadFirstIfEmpty = false) {
         <img class="preset-thumb" src="${tex.maps.albedo}" alt="${tex.name}" />
         <span class="preset-name" title="${tex.name}">${tex.name}</span>
       `;
-      btn.addEventListener("click", () => {
+      btn.addEventListener("click", async () => {
         setStatus($("exportStatus"), "");
-        applyMaterial(tex);
+        setStatus($("bakeStatus"), "");
+        await applyMaterial(tex);
+        pushHistory();
       });
 
       const del = document.createElement("button");
@@ -463,6 +648,7 @@ async function runGenerationPipeline() {
     }
 
     await applyMaterial(data);
+    pushHistory();
     setStatus(
       $("pipelineStatus"),
       `Done (${data.size}px, ${data.elapsed_ms} ms)`,
@@ -473,6 +659,59 @@ async function runGenerationPipeline() {
   } finally {
     btn.disabled = false;
     btn.textContent = "Generate";
+  }
+}
+
+async function bakeParametersToMaterial() {
+  if (!activeMaterial) return;
+  const btn = $("btnBakeMaterial");
+  btn.disabled = true;
+  btn.textContent = "Baking…";
+  setStatus($("bakeStatus"), "Baking roughness & normal maps…");
+
+  try {
+    const m = renderer.state.material;
+    const baseName = activeMaterial.name || "material";
+    const bakedName = baseName.endsWith("_baked") ? baseName : `${baseName}_baked`;
+
+    const res = await fetch("/api/bake", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source: activeMaterial.source,
+        id: activeMaterial.id,
+        name: bakedName,
+        roughness_scale: m.roughnessScale,
+        roughness_offset: m.roughnessOffset,
+        normal_intensity: m.normalIntensity,
+        height_intensity: m.heightIntensity,
+        uv_scale: m.uvScale,
+        metallic: m.metallic,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Bake failed.");
+
+    // Reset baked parameters to neutral so the shader doesn't double-apply them
+    renderer.state.material.roughnessScale = NEUTRAL_MATERIAL.roughnessScale;
+    renderer.state.material.roughnessOffset = NEUTRAL_MATERIAL.roughnessOffset;
+    renderer.state.material.normalIntensity = NEUTRAL_MATERIAL.normalIntensity;
+    renderer.state.material.heightIntensity = NEUTRAL_MATERIAL.heightIntensity;
+    syncMaterialControlsFromState();
+
+    $("materialNameInput").value = data.name;
+    await applyMaterial(data);
+    pushHistory();
+    setStatus(
+      $("bakeStatus"),
+      `Baked (${data.elapsed_ms} ms) — ready to Save or Download .zip`,
+      "success"
+    );
+  } catch (err) {
+    setStatus($("bakeStatus"), err.message, "error");
+  } finally {
+    btn.textContent = "Bake parameters to material";
+    updateBakeButtonState();
   }
 }
 
@@ -512,13 +751,30 @@ function bindUI() {
         .forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       renderer.state.shape = btn.dataset.shape;
+      pushHistory();
     });
   });
 
-  // View mode select
+  // Display dropdown
   $("viewModeSelect").addEventListener("change", (e) => {
     renderer.state.viewMode = Number(e.target.value);
+    pushHistory();
   });
+
+  // Lit / Unlit toggle inside Maps
+  document
+    .querySelectorAll("#lightingModeSelector .seg-btn")
+    .forEach((btn) => {
+      btn.addEventListener("click", () => {
+        renderer.state.unlit = btn.dataset.unlit === "true";
+        if (renderer.state.viewMode !== 0) {
+          renderer.state.viewMode = 0;
+          $("viewModeSelect").value = "0";
+        }
+        syncLightingModeUI(renderer.state.unlit);
+        pushHistory();
+      });
+    });
 
   // Clicking map thumbnails multi-selects which PBR maps are active on the 3D mesh
   document.querySelectorAll(".map-card").forEach((card) => {
@@ -526,11 +782,8 @@ function bindUI() {
       const key = card.dataset.map;
       if (!key) return;
       renderer.state.enabledMaps[key] = !renderer.state.enabledMaps[key];
-      if (renderer.state.viewMode !== 0) {
-        renderer.state.viewMode = 0;
-        $("viewModeSelect").value = "0";
-      }
       syncMapCardSelection();
+      pushHistory();
     });
   });
 
@@ -538,21 +791,44 @@ function bindUI() {
   $("toggleWireframe").addEventListener("click", (e) => {
     renderer.state.showWireframe = !renderer.state.showWireframe;
     e.currentTarget.classList.toggle("active", renderer.state.showWireframe);
+    pushHistory();
   });
 
   $("toggleGrid").addEventListener("click", (e) => {
     renderer.state.showGrid = !renderer.state.showGrid;
     e.currentTarget.classList.toggle("active", renderer.state.showGrid);
+    pushHistory();
   });
 
   $("toggleGizmos").addEventListener("click", (e) => {
     renderer.state.showLightGizmos = !renderer.state.showLightGizmos;
     e.currentTarget.classList.toggle("active", renderer.state.showLightGizmos);
+    pushHistory();
   });
 
   $("btnResetView").addEventListener("click", () => {
     renderer.resetCamera();
     renderer.resetObject();
+    pushHistory();
+  });
+
+  // Undo / Redo toolbar buttons and keyboard shortcuts (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y)
+  $("btnUndo").addEventListener("click", () => undo());
+  $("btnRedo").addEventListener("click", () => redo());
+  window.addEventListener("keydown", (e) => {
+    const tag = document.activeElement?.tagName;
+    if (tag === "INPUT" && document.activeElement.type === "text") return;
+    if (tag === "TEXTAREA") return;
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+
+    const key = e.key.toLowerCase();
+    if (key === "z" && !e.shiftKey) {
+      e.preventDefault();
+      undo();
+    } else if ((key === "z" && e.shiftKey) || key === "y") {
+      e.preventDefault();
+      redo();
+    }
   });
 
   // Interaction mode toggle (Orbit Camera vs Rotate Object)
@@ -599,7 +875,18 @@ function bindUI() {
   // Sample input photo selector
   $("sampleInputSelect").addEventListener("change", (e) => {
     const opt = e.target.selectedOptions[0];
-    if (!opt || !opt.value) return;
+    if (!opt || !opt.value) {
+      photoSource.type = null;
+      photoSource.imageData = null;
+      photoSource.sampleFilename = null;
+      photoSource.defaultName = "";
+      cropper.clear();
+      $("cropperContainer").classList.add("hidden");
+      $("cropReadout").textContent = "—";
+      $("btnGenerate").disabled = true;
+      setStatus($("pipelineStatus"), "");
+      return;
+    }
     loadPhotoIntoCropper(opt.dataset.url, {
       type: "sample",
       sampleFilename: opt.value,
@@ -615,6 +902,7 @@ function bindUI() {
 
   $("btnGenerate").addEventListener("click", runGenerationPipeline);
   $("btnSaveOutputs").addEventListener("click", saveActiveSessionToDisk);
+  $("btnBakeMaterial").addEventListener("click", bakeParametersToMaterial);
   $("btnDownloadZip").addEventListener("click", (e) => {
     if (!e.currentTarget.classList.contains("disabled")) {
       e.currentTarget.classList.add("downloaded");
@@ -626,53 +914,53 @@ function bindUI() {
     const v = Number(e.target.value);
     renderer.state.material.roughnessScale = v;
     $("ctrlRoughnessScaleVal").textContent = v.toFixed(2);
+    updateBakeButtonState();
   });
 
   $("ctrlRoughnessOffset").addEventListener("input", (e) => {
     const v = Number(e.target.value);
     renderer.state.material.roughnessOffset = v;
     $("ctrlRoughnessOffsetVal").textContent = v.toFixed(2);
+    updateBakeButtonState();
   });
 
   $("ctrlNormalIntensity").addEventListener("input", (e) => {
     const v = Number(e.target.value);
     renderer.state.material.normalIntensity = v;
     $("ctrlNormalIntensityVal").textContent = v.toFixed(2);
+    updateBakeButtonState();
   });
 
   $("ctrlHeightIntensity").addEventListener("input", (e) => {
     const v = Number(e.target.value);
     renderer.state.material.heightIntensity = v;
     $("ctrlHeightIntensityVal").textContent = v.toFixed(3);
+    updateBakeButtonState();
   });
 
   $("ctrlHeightMode").addEventListener("change", (e) => {
     renderer.state.material.heightMode = e.target.value;
+    updateBakeButtonState();
   });
 
   $("ctrlUvScale").addEventListener("input", (e) => {
     const v = Number(e.target.value);
     renderer.state.material.uvScale = v;
     $("ctrlUvScaleVal").textContent = `${v.toFixed(1)}×`;
+    updateBakeButtonState();
   });
 
   $("ctrlMetallic").addEventListener("input", (e) => {
     const v = Number(e.target.value);
     renderer.state.material.metallic = v;
     $("ctrlMetallicVal").textContent = v.toFixed(2);
+    updateBakeButtonState();
   });
 
   $("btnResetMaterial").addEventListener("click", () => {
-    Object.assign(renderer.state.material, {
-      roughnessScale: 2.0,
-      roughnessOffset: 0.5,
-      normalIntensity: 0.5,
-      heightIntensity: 0.1,
-      heightMode: "both",
-      uvScale: 1.0,
-      metallic: 0.0,
-    });
+    Object.assign(renderer.state.material, NEUTRAL_MATERIAL);
     syncMaterialControlsFromState();
+    pushHistory();
   });
 
   // Lighting controls
@@ -757,6 +1045,10 @@ function bindUI() {
     renderer.state.autoRotate = e.target.checked;
   });
 
+  $("ctrlGlobalAxis").addEventListener("change", (e) => {
+    renderer.state.globalAxisRotate = e.target.checked;
+  });
+
   $("ctrlInvertX").addEventListener("change", (e) => {
     renderer.state.invertRotateX = e.target.checked;
   });
@@ -765,7 +1057,16 @@ function bindUI() {
     renderer.state.invertRotateY = e.target.checked;
   });
 
-  $("btnResetObject").addEventListener("click", () => renderer.resetObject());
+  $("btnResetObject").addEventListener("click", () => {
+    renderer.resetObject();
+    pushHistory();
+  });
+
+  // Record one undo step whenever any right-panel slider, select, color, or checkbox finishes changing
+  const rightPanel = document.querySelector(".main .panel:last-child");
+  if (rightPanel) {
+    rightPanel.addEventListener("change", () => pushHistory());
+  }
 }
 
 async function init() {
@@ -787,6 +1088,9 @@ async function init() {
       },
       onEffectiveInteractionMode: (mode) => {
         syncInteractionModeUI(mode);
+      },
+      onInteractionEnd: () => {
+        pushHistory();
       },
     });
   } catch (err) {
@@ -814,6 +1118,7 @@ async function init() {
   } catch (err) {
     setStatus($("pipelineStatus"), err.message, "error");
   }
+  pushHistory();
 }
 
 init();
