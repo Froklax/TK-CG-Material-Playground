@@ -1,0 +1,41 @@
+import argparse
+import threading
+import webbrowser
+from pathlib import Path
+
+from src.server import create_server
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Launch the interactive 3D PBR Material Playground."
+    )
+    parser.add_argument("--host", default="127.0.0.1", help="Host interface to bind.")
+    parser.add_argument("--port", type=int, default=8000, help="Port to listen on.")
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not automatically open the browser.",
+    )
+    args = parser.parse_args()
+
+    root_dir = Path(__file__).resolve().parent
+    server = create_server(host=args.host, port=args.port, root_dir=root_dir)
+    actual_port = server.server_address[1]
+    url = f"http://{args.host}:{actual_port}"
+    print(f"TK-CG Material Playground running at {url}")
+    print("Press Ctrl+C to stop.")
+
+    if not args.no_browser:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down playground server...")
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

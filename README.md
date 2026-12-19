@@ -10,12 +10,24 @@ TK-CG-Material-Playground/
 │   ├── preprocessing.py  # Image loading, cropping and lighting correction
 │   ├── seamless.py       # Tileable texture generation
 │   ├── texture_maps.py   # Albedo, height, normal and roughness maps
-│   └── pipeline.py      # Texture generation and PNG export
-├── inputs/              # Input photographs
-├── outputs/             # Generated textures and evaluation results
-├── tests/               # Unit and integration tests
-├── main.py              # Generate texture maps
-├── evaluate.py          # Evaluate algorithms and performance
+│   ├── pipeline.py       # Texture generation and PNG export
+│   └── server.py         # Local HTTP API integrating the pipeline with the 3D playground
+├── web/
+│   ├── index.html        # Interactive 3D Material Playground UI
+│   ├── styles.css        # Studio UI styles
+│   └── js/
+│       ├── math.js       # Matrix, vector, spherical and ray-picking math
+│       ├── geometry.js   # Procedural Sphere, Beveled Cube and Plane meshes
+│       ├── shaders.js    # Custom GLSL ES 3.00 Cook-Torrance PBR shaders
+│       ├── renderer.js   # WebGL2 renderer, camera/object controls and light gizmos
+│       ├── cropper.js    # Interactive square photo cropper
+│       └── app.js        # UI bindings and backend pipeline integration
+├── inputs/               # Input photographs
+├── outputs/              # Generated textures and evaluation results
+├── tests/                # Unit and integration tests
+├── main.py               # Generate texture maps (CLI)
+├── playground.py         # Launch the interactive 3D PBR Material Playground
+├── evaluate.py           # Evaluate algorithms and performance
 ├── requirements.txt
 └── README.md
 ```
@@ -201,7 +213,33 @@ All arrays are NumPy `uint8` in the range 0–255, with row 0 at the top. Treat 
 
 Generated PNG maps in `outputs/textures/` can also be loaded directly by the renderer.
 
-## 7. Methods and limitations
+## 7. Interactive 3D Material Playground
+
+Launch the interactive WebGL2 PBR playground (no additional Python or Node dependencies required):
+
+```bash
+python playground.py
+```
+
+By default, the server starts at `http://127.0.0.1:8000` and opens your browser automatically.
+
+| Argument | Default | Description |
+|---|---|---|
+| `--host HOST` | `127.0.0.1` | Host interface to bind. |
+| `--port PORT` | `8000` | Port to listen on. |
+| `--no-browser` | Off | Do not open a browser window automatically. |
+
+### Playground capabilities
+
+- **3D objects**: Switch between procedural high-resolution **Sphere**, **Beveled Cube**, and **Plane** meshes with optional wireframe overlay and floor grid.
+- **Custom PBR shader (GLSL ES 3.00)**: Implements Cook-Torrance microfacet BRDF (GGX normal distribution, Smith-Schlick GGX geometry, Fresnel-Schlick), tangent-space normal mapping (+Y OpenGL convention), height-map vertex displacement and Parallax Occlusion Mapping (POM), procedural studio IBL ambient, ACES filmic tone mapping, and linear-to-sRGB encoding.
+- **Interactive controls**:
+  - **Camera & object**: Drag to orbit camera or rotate the 3D object (toggleable or via Right-drag / `Shift`+drag), scroll to zoom, double-click to reset, plus object yaw/pitch/roll sliders and auto-rotate.
+  - **Interactive lighting**: Three studio lights (Key, Fill, Rim) with color, intensity, azimuth, elevation, distance, key-light orbit animation, and **direct 3D dragging** of glowing light orbs inside the viewport.
+  - **Real-time material parameters**: Roughness scale/offset, normal intensity, height intensity & mode, UV tiling (1×–4×), metallic, and individual map inspection view modes.
+- **Integrated texture pipeline**: Upload any photograph (or pick a sample from `inputs/`), adjust an interactive square crop directly on the photo, configure resolution / lighting normalization / seamless tiling / normal strength, generate & apply the maps live via `src.pipeline.generate_texture_maps`, and export to `outputs/textures/` or download a `.zip` bundle.
+
+## 8. Methods and limitations
 
 - Lighting correction: estimate local illumination using Gaussian-blurred luminance, then apply a bounded correction gain relative to median illumination.
 - Seamless texture: blend opposite borders using cosine-weighted edge blending.
