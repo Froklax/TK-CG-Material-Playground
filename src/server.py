@@ -93,10 +93,38 @@ def bake_material_maps(
     roughness_offset: float = 0.0,
     normal_intensity: float = 1.0,
     height_intensity: float = 0.06,
+    white_balance: float = 0.0,
+    hue: float = 0.0,
+    saturation: float = 1.0,
+    brightness: float = 1.0,
+    contrast: float = 1.0,
 ) -> dict[str, np.ndarray]:
-    """Bake shader roughness, normal, and height adjustments directly into uint8 texture maps."""
+    """Bake shader albedo, roughness, normal, and height adjustments into uint8 texture maps."""
+    # Albedo color adjustments in sRGB space (matching web/js/shaders.js adjustAlbedoColor)
+    col = maps["albedo"].astype(np.float32) / 255.0
+    wb_gain = np.array(
+        [1.0 + white_balance * 0.25, 1.0 + white_balance * 0.04, 1.0 - white_balance * 0.25],
+        dtype=np.float32,
+    )
+    col = np.clip(col * wb_gain, 0.0, 1.0)
+
+    hue_rad = float(np.deg2rad(hue))
+    if abs(hue_rad) > 1e-4:
+        k = np.array([0.57735027, 0.57735027, 0.57735027], dtype=np.float32)
+        cos_a = float(np.cos(hue_rad))
+        sin_a = float(np.sin(hue_rad))
+        dot_kc = np.sum(col * k, axis=-1, keepdims=True)
+        cross_kc = np.cross(k, col)
+        col = col * cos_a + cross_kc * sin_a + k * dot_kc * (1.0 - cos_a)
+        col = np.clip(col, 0.0, 1.0)
+
+    luma = np.sum(col * np.array([0.2126, 0.7152, 0.0722], dtype=np.float32), axis=-1, keepdims=True)
+    col = np.clip(luma + (col - luma) * saturation, 0.0, 1.0)
+    col = np.clip(col * brightness, 0.0, 1.0)
+    col = np.clip((col - 0.5) * contrast + 0.5, 0.0, 1.0)
+
     baked: dict[str, np.ndarray] = {
-        "albedo": maps["albedo"].copy(),
+        "albedo": np.rint(col * 255.0).astype(np.uint8),
     }
 
     # Height: scale contrast around 0.5 relative to neutral height intensity (0.06)
@@ -693,9 +721,14 @@ def _make_handler(state: PlaygroundState) -> type[BaseHTTPRequestHandler]:
                 roughness_scale = float(body.get("roughness_scale", 1.0))
                 roughness_offset = float(body.get("roughness_offset", 0.0))
                 normal_intensity = float(body.get("normal_intensity", 1.0))
-                height_intensity = float(body.get("height_intensity", 0.1))
+                height_intensity = float(body.get("height_intensity", 0.06))
                 uv_scale = float(body.get("uv_scale", 1.0))
                 metallic = float(body.get("metallic", 0.0))
+                white_balance = float(body.get("white_balance", 0.0))
+                hue = float(body.get("hue", 0.0))
+                saturation = float(body.get("saturation", 1.0))
+                brightness = float(body.get("brightness", 1.0))
+                contrast = float(body.get("contrast", 1.0))
 
                 if roughness_scale < 0 or normal_intensity < 0:
                     raise ValueError("roughness_scale and normal_intensity must be non-negative.")
@@ -707,6 +740,11 @@ def _make_handler(state: PlaygroundState) -> type[BaseHTTPRequestHandler]:
                     roughness_offset=roughness_offset,
                     normal_intensity=normal_intensity,
                     height_intensity=height_intensity,
+                    white_balance=white_balance,
+                    hue=hue,
+                    saturation=saturation,
+                    brightness=brightness,
+                    contrast=contrast,
                 )
                 elapsed_ms = (time.perf_counter() - start) * 1000.0
 
@@ -722,7 +760,12 @@ def _make_handler(state: PlaygroundState) -> type[BaseHTTPRequestHandler]:
                     "baked_roughness_scale": roughness_scale,
                     "baked_roughness_offset": roughness_offset,
                     "baked_normal_intensity": normal_intensity,
-                    "height_intensity": height_intensity,
+                    "baked_height_intensity": height_intensity,
+                    "baked_white_balance": white_balance,
+                    "baked_hue": hue,
+                    "baked_saturation": saturation,
+                    "baked_brightness": brightness,
+                    "baked_contrast": contrast,
                     "uv_scale": uv_scale,
                     "metallic": metallic,
                     "blender_notes": {

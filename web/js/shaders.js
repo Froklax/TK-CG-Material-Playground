@@ -89,6 +89,11 @@ uniform float u_normalIntensity;
 uniform float u_parallaxScale;
 uniform float u_heightIntensity;
 uniform float u_metallic;
+uniform float u_whiteBalance;
+uniform float u_hue;
+uniform float u_saturation;
+uniform float u_brightness;
+uniform float u_contrast;
 uniform float u_ambientIntensity;
 uniform float u_exposure;
 uniform int u_viewMode; // 0=PBR, 1=Albedo, 2=Normal, 3=Height, 4=Roughness, 5=WorldNormal
@@ -209,6 +214,31 @@ vec3 sampleStudioEnvironment(vec3 dir, float roughness) {
   return env;
 }
 
+// Albedo color adjustments in sRGB space (matches Python bake_material_maps)
+vec3 adjustAlbedoColor(vec3 col, float wb, float hueRad, float sat, float bright, float con) {
+  // 1. White balance (temperature: negative = cooler, positive = warmer)
+  vec3 wbGain = vec3(1.0 + wb * 0.25, 1.0 + wb * 0.04, 1.0 - wb * 0.25);
+  col = clamp(col * wbGain, 0.0, 1.0);
+
+  // 2. Hue rotation around luminance axis (1, 1, 1) / sqrt(3)
+  if (abs(hueRad) > 1e-4) {
+    const vec3 k = vec3(0.57735027);
+    float cosA = cos(hueRad);
+    float sinA = sin(hueRad);
+    col = col * cosA + cross(k, col) * sinA + k * dot(k, col) * (1.0 - cosA);
+    col = clamp(col, 0.0, 1.0);
+  }
+
+  // 3. Saturation
+  float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col = clamp(mix(vec3(luma), col, sat), 0.0, 1.0);
+
+  // 4. Brightness & Contrast
+  col = clamp(col * bright, 0.0, 1.0);
+  col = clamp((col - 0.5) * con + 0.5, 0.0, 1.0);
+  return col;
+}
+
 // ACES Filmic Tone Mapping
 vec3 acesToneMap(vec3 x) {
   const float a = 2.51;
@@ -240,7 +270,16 @@ void main() {
 
   // Sample maps using explicit base-UV gradients so parallax discontinuities never shimmer.
   // Disabled maps fall back to neutral defaults (clay albedo, flat height/normal, mid roughness).
-  vec3 albedoSRGB = mix(vec3(0.62), textureGrad(u_albedoMap, uv, uvDx, uvDy).rgb, u_mapEnabled.x);
+  vec3 rawAlbedoSRGB = textureGrad(u_albedoMap, uv, uvDx, uvDy).rgb;
+  vec3 adjustedAlbedoSRGB = adjustAlbedoColor(
+    rawAlbedoSRGB,
+    u_whiteBalance,
+    u_hue,
+    u_saturation,
+    u_brightness,
+    u_contrast
+  );
+  vec3 albedoSRGB = mix(vec3(0.62), adjustedAlbedoSRGB, u_mapEnabled.x);
   vec3 albedo = pow(albedoSRGB, vec3(2.2));
 
   // Height, Normal, Roughness are linear

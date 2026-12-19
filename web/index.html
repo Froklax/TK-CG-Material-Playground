@@ -212,6 +212,32 @@
               <input type="range" id="ctrlMetallic" min="0" max="1" step="0.02" value="0.00" />
               <output id="ctrlMetallicVal">0.00</output>
             </div>
+            <hr />
+            <div class="row" title="Color temperature shift (- = cooler/bluer, + = warmer/yellower)">
+              <label for="ctrlWhiteBalance">White bal.</label>
+              <input type="range" id="ctrlWhiteBalance" min="-1" max="1" step="0.02" value="0.00" />
+              <output id="ctrlWhiteBalanceVal">0.00</output>
+            </div>
+            <div class="row">
+              <label for="ctrlHue">Hue</label>
+              <input type="range" id="ctrlHue" min="-180" max="180" step="1" value="0" />
+              <output id="ctrlHueVal">0°</output>
+            </div>
+            <div class="row">
+              <label for="ctrlSaturation">Saturation</label>
+              <input type="range" id="ctrlSaturation" min="0" max="2" step="0.02" value="1.00" />
+              <output id="ctrlSaturationVal">1.00</output>
+            </div>
+            <div class="row">
+              <label for="ctrlBrightness">Brightness</label>
+              <input type="range" id="ctrlBrightness" min="0" max="2" step="0.02" value="1.00" />
+              <output id="ctrlBrightnessVal">1.00</output>
+            </div>
+            <div class="row">
+              <label for="ctrlContrast">Contrast</label>
+              <input type="range" id="ctrlContrast" min="0" max="2" step="0.02" value="1.00" />
+              <output id="ctrlContrastVal">1.00</output>
+            </div>
             <button type="button" id="btnResetMaterial" class="link-btn">Reset parameters</button>
             <button type="button" id="btnBakeMaterial" class="btn" disabled>Bake parameters to material</button>
             <div id="bakeStatus" class="status-line"></div>

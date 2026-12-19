@@ -240,6 +240,11 @@ export class PBRRenderer {
         heightMode: "both", // both | displacement | parallax
         uvScale: 1.0,
         metallic: 0.0,
+        whiteBalance: 0.0,
+        hue: 0.0,
+        saturation: 1.0,
+        brightness: 1.0,
+        contrast: 1.0,
       },
       enabledMaps: {
         albedo: true,
@@ -329,6 +334,11 @@ export class PBRRenderer {
       "u_parallaxScale",
       "u_heightIntensity",
       "u_metallic",
+      "u_whiteBalance",
+      "u_hue",
+      "u_saturation",
+      "u_brightness",
+      "u_contrast",
       "u_ambientIntensity",
       "u_exposure",
       "u_viewMode",
@@ -865,6 +875,11 @@ export class PBRRenderer {
     gl.uniform1f(this.pbrU.u_parallaxScale, parallaxScale);
     gl.uniform1f(this.pbrU.u_heightIntensity, activeHeight);
     gl.uniform1f(this.pbrU.u_metallic, mat.metallic);
+    gl.uniform1f(this.pbrU.u_whiteBalance, mat.whiteBalance);
+    gl.uniform1f(this.pbrU.u_hue, mat.hue * DEG2RAD);
+    gl.uniform1f(this.pbrU.u_saturation, mat.saturation);
+    gl.uniform1f(this.pbrU.u_brightness, mat.brightness);
+    gl.uniform1f(this.pbrU.u_contrast, mat.contrast);
     let shaderViewMode = this.state.viewMode;
     if (shaderViewMode === 0 && this.state.unlit) {
       if (!enabled.albedo && !enabled.height && enabled.normal && !enabled.roughness) {

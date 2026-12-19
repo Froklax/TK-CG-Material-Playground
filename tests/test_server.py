@@ -186,6 +186,10 @@ class PlaygroundServerTests(unittest.TestCase):
                 "roughness_offset": 0.5,
                 "normal_intensity": 0.5,
                 "height_intensity": 0.1,
+                "white_balance": -0.25,
+                "hue": 30,
+                "saturation": 1.2,
+                "contrast": 1.15,
             },
         )
         self.assertEqual(st, 200)

@@ -28,6 +28,11 @@ const NEUTRAL_MATERIAL = {
   heightMode: "both",
   uvScale: 1.0,
   metallic: 0.0,
+  whiteBalance: 0.0,
+  hue: 0.0,
+  saturation: 1.0,
+  brightness: 1.0,
+  contrast: 1.0,
 };
 
 // Undo / Redo snapshot history
@@ -185,7 +190,12 @@ function updateBakeButtonState() {
     Math.abs(m.heightIntensity - NEUTRAL_MATERIAL.heightIntensity) < 1e-4 &&
     m.heightMode === NEUTRAL_MATERIAL.heightMode &&
     Math.abs(m.uvScale - NEUTRAL_MATERIAL.uvScale) < 1e-4 &&
-    Math.abs(m.metallic - NEUTRAL_MATERIAL.metallic) < 1e-4;
+    Math.abs(m.metallic - NEUTRAL_MATERIAL.metallic) < 1e-4 &&
+    Math.abs(m.whiteBalance - NEUTRAL_MATERIAL.whiteBalance) < 1e-4 &&
+    Math.abs(m.hue - NEUTRAL_MATERIAL.hue) < 1e-4 &&
+    Math.abs(m.saturation - NEUTRAL_MATERIAL.saturation) < 1e-4 &&
+    Math.abs(m.brightness - NEUTRAL_MATERIAL.brightness) < 1e-4 &&
+    Math.abs(m.contrast - NEUTRAL_MATERIAL.contrast) < 1e-4;
   btn.disabled = isNeutral;
 }
 
@@ -294,6 +304,11 @@ function initSettingResets() {
   register([{ id: "ctrlHeightMode", getDefault: () => NEUTRAL_MATERIAL.heightMode }]);
   register([{ id: "ctrlUvScale", getDefault: () => NEUTRAL_MATERIAL.uvScale }]);
   register([{ id: "ctrlMetallic", getDefault: () => NEUTRAL_MATERIAL.metallic }]);
+  register([{ id: "ctrlWhiteBalance", getDefault: () => NEUTRAL_MATERIAL.whiteBalance }]);
+  register([{ id: "ctrlHue", getDefault: () => NEUTRAL_MATERIAL.hue }]);
+  register([{ id: "ctrlSaturation", getDefault: () => NEUTRAL_MATERIAL.saturation }]);
+  register([{ id: "ctrlBrightness", getDefault: () => NEUTRAL_MATERIAL.brightness }]);
+  register([{ id: "ctrlContrast", getDefault: () => NEUTRAL_MATERIAL.contrast }]);
 
   // Selected light settings (compared against the selected light's own defaults)
   const curDefaultLight = () => defaultLights[renderer.state.selectedLight];
@@ -394,6 +409,16 @@ function syncMaterialControlsFromState() {
   $("ctrlUvScaleVal").textContent = `${m.uvScale.toFixed(1)}×`;
   $("ctrlMetallic").value = m.metallic;
   $("ctrlMetallicVal").textContent = m.metallic.toFixed(2);
+  $("ctrlWhiteBalance").value = m.whiteBalance;
+  $("ctrlWhiteBalanceVal").textContent = m.whiteBalance.toFixed(2);
+  $("ctrlHue").value = Math.round(m.hue);
+  $("ctrlHueVal").textContent = `${Math.round(m.hue)}°`;
+  $("ctrlSaturation").value = m.saturation;
+  $("ctrlSaturationVal").textContent = m.saturation.toFixed(2);
+  $("ctrlBrightness").value = m.brightness;
+  $("ctrlBrightnessVal").textContent = m.brightness.toFixed(2);
+  $("ctrlContrast").value = m.contrast;
+  $("ctrlContrastVal").textContent = m.contrast.toFixed(2);
   updateAllResetButtons();
   updateBakeButtonState();
 }
@@ -687,6 +712,11 @@ async function bakeParametersToMaterial() {
         height_intensity: m.heightIntensity,
         uv_scale: m.uvScale,
         metallic: m.metallic,
+        white_balance: m.whiteBalance,
+        hue: m.hue,
+        saturation: m.saturation,
+        brightness: m.brightness,
+        contrast: m.contrast,
       }),
     });
     const data = await res.json();
@@ -697,6 +727,11 @@ async function bakeParametersToMaterial() {
     renderer.state.material.roughnessOffset = NEUTRAL_MATERIAL.roughnessOffset;
     renderer.state.material.normalIntensity = NEUTRAL_MATERIAL.normalIntensity;
     renderer.state.material.heightIntensity = NEUTRAL_MATERIAL.heightIntensity;
+    renderer.state.material.whiteBalance = NEUTRAL_MATERIAL.whiteBalance;
+    renderer.state.material.hue = NEUTRAL_MATERIAL.hue;
+    renderer.state.material.saturation = NEUTRAL_MATERIAL.saturation;
+    renderer.state.material.brightness = NEUTRAL_MATERIAL.brightness;
+    renderer.state.material.contrast = NEUTRAL_MATERIAL.contrast;
     syncMaterialControlsFromState();
 
     $("materialNameInput").value = data.name;
@@ -954,6 +989,41 @@ function bindUI() {
     const v = Number(e.target.value);
     renderer.state.material.metallic = v;
     $("ctrlMetallicVal").textContent = v.toFixed(2);
+    updateBakeButtonState();
+  });
+
+  $("ctrlWhiteBalance").addEventListener("input", (e) => {
+    const v = Number(e.target.value);
+    renderer.state.material.whiteBalance = v;
+    $("ctrlWhiteBalanceVal").textContent = v.toFixed(2);
+    updateBakeButtonState();
+  });
+
+  $("ctrlHue").addEventListener("input", (e) => {
+    const v = Number(e.target.value);
+    renderer.state.material.hue = v;
+    $("ctrlHueVal").textContent = `${Math.round(v)}°`;
+    updateBakeButtonState();
+  });
+
+  $("ctrlSaturation").addEventListener("input", (e) => {
+    const v = Number(e.target.value);
+    renderer.state.material.saturation = v;
+    $("ctrlSaturationVal").textContent = v.toFixed(2);
+    updateBakeButtonState();
+  });
+
+  $("ctrlBrightness").addEventListener("input", (e) => {
+    const v = Number(e.target.value);
+    renderer.state.material.brightness = v;
+    $("ctrlBrightnessVal").textContent = v.toFixed(2);
+    updateBakeButtonState();
+  });
+
+  $("ctrlContrast").addEventListener("input", (e) => {
+    const v = Number(e.target.value);
+    renderer.state.material.contrast = v;
+    $("ctrlContrastVal").textContent = v.toFixed(2);
     updateBakeButtonState();
   });
 
