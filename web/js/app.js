@@ -1,6 +1,11 @@
 // Main application controller connecting the WebGL2 PBRRenderer, SquareCropper,
 // and Person 1's Python texture generation pipeline backend.
 
+import {
+  bakeMapsClient,
+  buildZipUrlForPreset,
+  generateMapsClient,
+} from "./client_pipeline.js";
 import { SquareCropper } from "./cropper.js";
 import { PBRRenderer } from "./renderer.js";
 
@@ -8,6 +13,26 @@ const $ = (id) => document.getElementById(id);
 
 let renderer = null;
 let cropper = null;
+let useServer = true;
+let staticPresetData = { textures: [], inputs: [] };
+const localSavedMaterials = [];
+
+async function detectBackend() {
+  try {
+    const res = await fetch("./api/health", { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.status === "ok") {
+        useServer = true;
+        return;
+      }
+    }
+  } catch {
+    // No Python backend reachable -> static mode (e.g. GitHub Pages)
+  }
+  useServer = false;
+  $("btnSaveOutputs").textContent = "Save to library";
+}
 
 // Active pipeline source (either an uploaded data URL or a sample filename in inputs/)
 const photoSource = {
@@ -65,7 +90,14 @@ function captureSnapshot() {
     object: { ...s.object },
     objectMatrix: Array.from(s.objectMatrix),
     activeMaterial: activeMaterial
-      ? JSON.parse(JSON.stringify(activeMaterial))
+      ? {
+          id: activeMaterial.id,
+          name: activeMaterial.name,
+          source: activeMaterial.source,
+          size: activeMaterial.size,
+          maps: { ...activeMaterial.maps },
+          download_url: activeMaterial.download_url,
+        }
       : null,
     materialNameInput: $("materialNameInput").value,
   };
@@ -446,14 +478,19 @@ function syncMapCardSelection() {
   });
 }
 
+function withCacheBust(url, token) {
+  if (!url || url.startsWith("blob:") || url.startsWith("data:")) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}t=${token}`;
+}
+
 async function applyMaterial(material) {
   activeMaterial = material;
-  const cacheBust = `t=${Date.now()}`;
+  const cacheBust = Date.now();
   const urls = {
-    albedo: `${material.maps.albedo}?${cacheBust}`,
-    height: `${material.maps.height}?${cacheBust}`,
-    normal: `${material.maps.normal}?${cacheBust}`,
-    roughness: `${material.maps.roughness}?${cacheBust}`,
+    albedo: withCacheBust(material.maps.albedo, cacheBust),
+    height: withCacheBust(material.maps.height, cacheBust),
+    normal: withCacheBust(material.maps.normal, cacheBust),
+    roughness: withCacheBust(material.maps.roughness, cacheBust),
   };
 
   $("thumbAlbedo").src = urls.albedo;
@@ -475,6 +512,11 @@ async function applyMaterial(material) {
   dl.classList.remove("downloaded");
   if (material.download_url) {
     dl.href = material.download_url;
+    dl.download = `${material.name || "material"}_textures.zip`;
+    dl.classList.remove("disabled");
+  } else if (!useServer) {
+    dl.href = "#";
+    dl.download = `${material.name || "material"}_textures.zip`;
     dl.classList.remove("disabled");
   } else {
     dl.href = "#";
@@ -494,9 +536,25 @@ async function applyMaterial(material) {
 }
 
 async function refreshPresets(loadFirstIfEmpty = false) {
-  const res = await fetch("/api/presets");
-  if (!res.ok) throw new Error("Failed to load presets from backend.");
-  const data = await res.json();
+  let data;
+  if (useServer) {
+    const res = await fetch("./api/presets");
+    if (!res.ok) throw new Error("Failed to load presets from backend.");
+    data = await res.json();
+  } else {
+    if (
+      staticPresetData.textures.length === 0 &&
+      staticPresetData.inputs.length === 0
+    ) {
+      const res = await fetch("./presets.json");
+      if (!res.ok) throw new Error("Failed to load static presets.json.");
+      staticPresetData = await res.json();
+    }
+    data = {
+      textures: [...staticPresetData.textures, ...localSavedMaterials],
+      inputs: staticPresetData.inputs,
+    };
+  }
 
   const presetList = $("presetList");
   presetList.innerHTML = "";
@@ -532,46 +590,53 @@ async function refreshPresets(loadFirstIfEmpty = false) {
         pushHistory();
       });
 
-      const del = document.createElement("button");
-      del.type = "button";
-      del.className = "preset-del";
-      del.innerHTML =
-        '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>';
-      del.title = `Delete "${tex.name}" and its output folder`;
-      del.setAttribute("aria-label", `Delete ${tex.name}`);
-      del.addEventListener("click", async (e) => {
-        e.stopPropagation();
-        if (
-          !confirm(
-            `Delete "${tex.name}" and its folder in outputs/textures/${tex.id}/?`
-          )
-        ) {
-          return;
-        }
-        try {
-          const resp = await fetch(
-            `/api/textures/${encodeURIComponent(tex.id)}`,
-            { method: "DELETE" }
-          );
-          const body = await resp.json();
-          if (!resp.ok) throw new Error(body.error || "Delete failed.");
-
-          const wasActive =
-            activeMaterial &&
-            activeMaterial.source === "preset" &&
-            activeMaterial.id === tex.id;
-          if (wasActive) {
-            activeMaterial = null;
-          }
-          await refreshPresets(wasActive);
-          setStatus($("exportStatus"), `Deleted ${tex.name}`);
-        } catch (err) {
-          setStatus($("exportStatus"), err.message, "error");
-        }
-      });
-
       row.appendChild(btn);
-      row.appendChild(del);
+
+      if (useServer || tex._localSaved) {
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "preset-del";
+        del.innerHTML =
+          '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>';
+        del.title = useServer
+          ? `Delete "${tex.name}" and its output folder`
+          : `Remove "${tex.name}" from session library`;
+        del.setAttribute("aria-label", `Delete ${tex.name}`);
+        del.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const msg = useServer
+            ? `Delete "${tex.name}" and its folder in outputs/textures/${tex.id}/?`
+            : `Remove "${tex.name}" from the session library?`;
+          if (!confirm(msg)) return;
+          try {
+            if (useServer) {
+              const resp = await fetch(
+                `./api/textures/${encodeURIComponent(tex.id)}`,
+                { method: "DELETE" }
+              );
+              const body = await resp.json();
+              if (!resp.ok) throw new Error(body.error || "Delete failed.");
+            } else {
+              const idx = localSavedMaterials.findIndex((m) => m.id === tex.id);
+              if (idx !== -1) localSavedMaterials.splice(idx, 1);
+            }
+
+            const wasActive =
+              activeMaterial &&
+              activeMaterial.source === "preset" &&
+              activeMaterial.id === tex.id;
+            if (wasActive) {
+              activeMaterial = null;
+            }
+            await refreshPresets(wasActive);
+            setStatus($("exportStatus"), `Deleted ${tex.name}`);
+          } catch (err) {
+            setStatus($("exportStatus"), err.message, "error");
+          }
+        });
+        row.appendChild(del);
+      }
+
       presetList.appendChild(row);
     }
   }
@@ -604,6 +669,7 @@ function loadPhotoIntoCropper(srcUrl, sourceInfo) {
     photoSource.type = sourceInfo.type;
     photoSource.imageData = sourceInfo.imageData || null;
     photoSource.sampleFilename = sourceInfo.sampleFilename || null;
+    photoSource.sampleUrl = sourceInfo.sampleUrl || srcUrl;
     photoSource.defaultName = sourceInfo.defaultName || "custom_material";
 
     $("materialNameInput").value = photoSource.defaultName;
@@ -646,30 +712,47 @@ async function runGenerationPipeline() {
   setStatus($("exportStatus"), "");
 
   try {
-    const payload = {
-      name: $("materialNameInput").value.trim() || photoSource.defaultName,
-      size: Number($("pipelineSize").value),
-      crop: cropper.getCropRect(),
-      correct_lighting: $("optCorrectLighting").checked,
-      seamless: $("optSeamless").checked,
-      normal_strength: Number($("pipelineNormalStrength").value),
-      save_to_disk: false,
-    };
+    let data;
+    if (useServer) {
+      const payload = {
+        name: $("materialNameInput").value.trim() || photoSource.defaultName,
+        size: Number($("pipelineSize").value),
+        crop: cropper.getCropRect(),
+        correct_lighting: $("optCorrectLighting").checked,
+        seamless: $("optSeamless").checked,
+        normal_strength: Number($("pipelineNormalStrength").value),
+        save_to_disk: false,
+      };
 
-    if (photoSource.type === "upload") {
-      payload.image_data = photoSource.imageData;
+      if (photoSource.type === "upload") {
+        payload.image_data = photoSource.imageData;
+      } else {
+        payload.source_input = photoSource.sampleFilename;
+      }
+
+      const res = await fetch("./api/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Generation failed.");
+      }
     } else {
-      payload.source_input = photoSource.sampleFilename;
-    }
-
-    const res = await fetch("/api/generate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || "Generation failed.");
+      const imageUrl =
+        photoSource.type === "upload"
+          ? photoSource.imageData
+          : photoSource.sampleUrl;
+      data = await generateMapsClient({
+        imageUrl,
+        name: $("materialNameInput").value.trim() || photoSource.defaultName,
+        size: Number($("pipelineSize").value),
+        crop: cropper.getCropRect(),
+        correctLighting: $("optCorrectLighting").checked,
+        seamless: $("optSeamless").checked,
+        normalStrength: Number($("pipelineNormalStrength").value),
+      });
     }
 
     await applyMaterial(data);
@@ -699,28 +782,37 @@ async function bakeParametersToMaterial() {
     const baseName = activeMaterial.name || "material";
     const bakedName = baseName.endsWith("_baked") ? baseName : `${baseName}_baked`;
 
-    const res = await fetch("/api/bake", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        source: activeMaterial.source,
-        id: activeMaterial.id,
-        name: bakedName,
-        roughness_scale: m.roughnessScale,
-        roughness_offset: m.roughnessOffset,
-        normal_intensity: m.normalIntensity,
-        height_intensity: m.heightIntensity,
-        uv_scale: m.uvScale,
-        metallic: m.metallic,
-        white_balance: m.whiteBalance,
-        hue: m.hue,
-        saturation: m.saturation,
-        brightness: m.brightness,
-        contrast: m.contrast,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Bake failed.");
+    const params = {
+      name: bakedName,
+      roughness_scale: m.roughnessScale,
+      roughness_offset: m.roughnessOffset,
+      normal_intensity: m.normalIntensity,
+      height_intensity: m.heightIntensity,
+      uv_scale: m.uvScale,
+      metallic: m.metallic,
+      white_balance: m.whiteBalance,
+      hue: m.hue,
+      saturation: m.saturation,
+      brightness: m.brightness,
+      contrast: m.contrast,
+    };
+
+    let data;
+    if (useServer) {
+      const res = await fetch("./api/bake", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source: activeMaterial.source,
+          id: activeMaterial.id,
+          ...params,
+        }),
+      });
+      data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Bake failed.");
+    } else {
+      data = await bakeMapsClient(activeMaterial, params);
+    }
 
     // Reset baked parameters to neutral so the shader doesn't double-apply them
     renderer.state.material.roughnessScale = NEUTRAL_MATERIAL.roughnessScale;
@@ -758,22 +850,35 @@ async function saveActiveSessionToDisk() {
   try {
     const name =
       $("materialNameInput").value.trim() || activeMaterial.name || "material";
-    const res = await fetch("/api/export", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        session_id: activeMaterial.id,
+    if (useServer) {
+      const res = await fetch("./api/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          session_id: activeMaterial.id,
+          name,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Export failed.");
+      setStatus($("exportStatus"), `Saved to ${data.saved_path}/`, "success");
+    } else {
+      const savedEntry = {
+        ...activeMaterial,
+        id: `saved_${Date.now().toString(36)}`,
         name,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Export failed.");
-    setStatus($("exportStatus"), `Saved to ${data.saved_path}/`, "success");
+        source: "preset",
+        _localSaved: true,
+      };
+      localSavedMaterials.push(savedEntry);
+      activeMaterial = savedEntry;
+      setStatus($("exportStatus"), `Saved "${name}" to session library`, "success");
+    }
     await refreshPresets(false);
   } catch (err) {
     setStatus($("exportStatus"), err.message, "error");
   } finally {
-    btn.disabled = false;
+    btn.disabled = activeMaterial?.source !== "session";
   }
 }
 
@@ -938,10 +1043,28 @@ function bindUI() {
   $("btnGenerate").addEventListener("click", runGenerationPipeline);
   $("btnSaveOutputs").addEventListener("click", saveActiveSessionToDisk);
   $("btnBakeMaterial").addEventListener("click", bakeParametersToMaterial);
-  $("btnDownloadZip").addEventListener("click", (e) => {
-    if (!e.currentTarget.classList.contains("disabled")) {
-      e.currentTarget.classList.add("downloaded");
+  $("btnDownloadZip").addEventListener("click", async (e) => {
+    const link = e.currentTarget;
+    if (link.classList.contains("disabled")) return;
+    if (!useServer && activeMaterial && !activeMaterial.download_url) {
+      e.preventDefault();
+      setStatus($("exportStatus"), "Packing .zip…");
+      try {
+        const zipUrl = await buildZipUrlForPreset(activeMaterial);
+        activeMaterial.download_url = zipUrl;
+        link.href = zipUrl;
+        link.classList.add("downloaded");
+        setStatus($("exportStatus"), "");
+        const tmp = document.createElement("a");
+        tmp.href = zipUrl;
+        tmp.download = `${activeMaterial.name || "material"}_textures.zip`;
+        tmp.click();
+      } catch (err) {
+        setStatus($("exportStatus"), err.message, "error");
+      }
+      return;
     }
+    link.classList.add("downloaded");
   });
 
   // Material PBR controls
@@ -1184,6 +1307,7 @@ async function init() {
   syncMapCardSelection();
 
   try {
+    await detectBackend();
     await refreshPresets(true);
   } catch (err) {
     setStatus($("pipelineStatus"), err.message, "error");
