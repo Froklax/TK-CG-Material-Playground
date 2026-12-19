@@ -17,7 +17,11 @@ export class SquareCropper {
     this.imgH = 0;
 
     // Display layout metrics in CSS pixels
+    this.baseScale = 1;
     this.scale = 1;
+    this.zoom = 1;
+    this.panX = 0;
+    this.panY = 0;
     this.offsetX = 0;
     this.offsetY = 0;
     this.drawW = 0;
@@ -26,7 +30,7 @@ export class SquareCropper {
     // Square crop in source image coordinates
     this.crop = { x: 0, y: 0, size: 16 };
 
-    this._dragAction = null; // null | "move" | "nw" | "ne" | "sw" | "se"
+    this._dragAction = null; // null | "pan" | "move" | "nw" | "ne" | "sw" | "se"
     this._dragStart = null;
 
     this._bindEvents();
@@ -46,8 +50,19 @@ export class SquareCropper {
     this.render();
   }
 
+  resetZoom() {
+    this.zoom = 1;
+    this.panX = 0;
+    this.panY = 0;
+    this._notify();
+    this.render();
+  }
+
   resetCrop() {
     if (!this.image) return;
+    this.zoom = 1;
+    this.panX = 0;
+    this.panY = 0;
     const side = Math.min(this.imgW, this.imgH);
     this.crop = {
       x: Math.floor((this.imgW - side) / 2),
@@ -80,7 +95,7 @@ export class SquareCropper {
 
   _notify() {
     if (this.onChange) {
-      this.onChange(this.getCropRect(), this.imgW, this.imgH);
+      this.onChange(this.getCropRect(), this.imgW, this.imgH, this.zoom);
     }
   }
 
@@ -101,11 +116,18 @@ export class SquareCropper {
     const pad = 6;
     const availW = Math.max(10, cssW - pad * 2);
     const availH = Math.max(10, cssH - pad * 2);
-    this.scale = Math.min(availW / this.imgW, availH / this.imgH);
+    this.baseScale = Math.min(availW / this.imgW, availH / this.imgH);
+    this.scale = this.baseScale * this.zoom;
     this.drawW = this.imgW * this.scale;
     this.drawH = this.imgH * this.scale;
-    this.offsetX = (cssW - this.drawW) * 0.5;
-    this.offsetY = (cssH - this.drawH) * 0.5;
+
+    const maxPanX = Math.max(0, (this.drawW - availW) * 0.5);
+    const maxPanY = Math.max(0, (this.drawH - availH) * 0.5);
+    this.panX = clamp(this.panX, -maxPanX, maxPanX);
+    this.panY = clamp(this.panY, -maxPanY, maxPanY);
+
+    this.offsetX = (cssW - this.drawW) * 0.5 + this.panX;
+    this.offsetY = (cssH - this.drawH) * 0.5 + this.panY;
     return { cssW, cssH };
   }
 
@@ -151,11 +173,12 @@ export class SquareCropper {
     if (hit === "nw" || hit === "se") return "nwse-resize";
     if (hit === "ne" || hit === "sw") return "nesw-resize";
     if (hit === "move") return "move";
-    return "default";
+    return this.zoom > 1.01 ? "grab" : "default";
   }
 
   _bindEvents() {
     const canvas = this.canvas;
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
     const getLocal = (e) => {
       const rect = canvas.getBoundingClientRect();
@@ -165,7 +188,24 @@ export class SquareCropper {
     canvas.addEventListener("pointerdown", (e) => {
       if (!this.image) return;
       const pt = getLocal(e);
-      const hit = this._hitTest(pt.x, pt.y);
+
+      const wantPan = e.button === 1 || e.button === 2;
+      const hit = wantPan ? null : this._hitTest(pt.x, pt.y);
+
+      if (wantPan || (!hit && this.zoom > 1.01)) {
+        e.preventDefault();
+        canvas.setPointerCapture(e.pointerId);
+        this._dragAction = "pan";
+        this._dragStart = {
+          ptX: pt.x,
+          ptY: pt.y,
+          panX: this.panX,
+          panY: this.panY,
+        };
+        canvas.style.cursor = "grabbing";
+        return;
+      }
+
       if (!hit) return;
       canvas.setPointerCapture(e.pointerId);
       this._dragAction = hit;
@@ -186,8 +226,15 @@ export class SquareCropper {
         return;
       }
 
-      const imgPt = this._canvasToImg(pt.x, pt.y);
       const start = this._dragStart;
+      if (this._dragAction === "pan") {
+        this.panX = start.panX + (pt.x - start.ptX);
+        this.panY = start.panY + (pt.y - start.ptY);
+        this.render();
+        return;
+      }
+
+      const imgPt = this._canvasToImg(pt.x, pt.y);
       const minSide = Math.min(16, this.imgW, this.imgH);
 
       if (this._dragAction === "move") {
@@ -243,6 +290,34 @@ export class SquareCropper {
     };
     canvas.addEventListener("pointerup", end);
     canvas.addEventListener("pointercancel", end);
+
+    canvas.addEventListener(
+      "wheel",
+      (e) => {
+        if (!this.image) return;
+        e.preventDefault();
+        const pt = getLocal(e);
+        const imgPt = this._canvasToImg(pt.x, pt.y);
+        const nextZoom = clamp(this.zoom * Math.exp(-e.deltaY * 0.0015), 1, 8);
+        if (Math.abs(nextZoom - this.zoom) < 1e-4) return;
+
+        const cssW = canvas.clientWidth || 260;
+        const cssH = canvas.clientHeight || 190;
+        this.zoom = nextZoom;
+        const nextScale = this.baseScale * this.zoom;
+        const nextDrawW = this.imgW * nextScale;
+        const nextDrawH = this.imgH * nextScale;
+        this.panX = pt.x - imgPt.x * nextScale - (cssW - nextDrawW) * 0.5;
+        this.panY = pt.y - imgPt.y * nextScale - (cssH - nextDrawH) * 0.5;
+        this._notify();
+        this.render();
+      },
+      { passive: false }
+    );
+
+    canvas.addEventListener("dblclick", () => {
+      if (this.image) this.resetZoom();
+    });
 
     this._resizeObserver = new ResizeObserver(() => this.render());
     this._resizeObserver.observe(canvas);

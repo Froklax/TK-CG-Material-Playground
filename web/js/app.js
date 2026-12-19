@@ -1293,10 +1293,11 @@ async function init() {
     return;
   }
 
-  cropper = new SquareCropper($("cropperCanvas"), (rect) => {
+  cropper = new SquareCropper($("cropperCanvas"), (rect, _w, _h, zoom = 1) => {
     if (!rect) return;
     const size = rect[2] - rect[0];
-    $("cropReadout").textContent = `Crop: (${rect[0]}, ${rect[1]}) ${size}×${size}px`;
+    const zoomTag = zoom > 1.01 ? ` · ${zoom.toFixed(1)}×` : "";
+    $("cropReadout").textContent = `(${rect[0]}, ${rect[1]}) ${size}px${zoomTag}`;
   });
 
   bindUI();
