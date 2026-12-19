@@ -1,0 +1,16 @@
+input,size_px,repeats,median_ms,min_ms,max_ms
+inputs\wall_uneven_lighting.jpg,256,3,51.642,50.499,61.374
+inputs\wall_uneven_lighting.jpg,512,3,129.322,121.507,130.438
+inputs\wall_uneven_lighting.jpg,1024,3,407.994,379.787,427.994
+inputs\wall_side_lighting.jpg,256,3,47.501,47.368,47.598
+inputs\wall_side_lighting.jpg,512,3,128.887,126.404,134.48
+inputs\wall_side_lighting.jpg,1024,3,383.974,366.167,403.579
+inputs\wall_angled_macro.jpg,256,3,52.037,47.871,57.233
+inputs\wall_angled_macro.jpg,512,3,122.846,117.545,134.491
+inputs\wall_angled_macro.jpg,1024,3,405.554,394.614,410.906
+inputs\wood.jpeg,256,3,80.182,78.444,165.261
+inputs\wood.jpeg,512,3,156.454,151.942,223.425
+inputs\wood.jpeg,1024,3,429.505,416.195,438.841
+inputs\fabric.jpeg,256,3,79.012,77.581,81.694
+inputs\fabric.jpeg,512,3,171.55,171.331,192.979
+inputs\fabric.jpeg,1024,3,449.084,440.313,491.549

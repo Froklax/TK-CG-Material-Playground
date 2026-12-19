@@ -1,0 +1,5 @@
+test,baseline,method,unit,interpretation
+lighting_rmse,0.1355604851043446,0.006996349777970111,normalized RGB,Lower is better
+normal_mean_angular_error,9.930608253492359,0.031102268684159405,degrees,Lower is better; known height input
+normal_p95_angular_error,14.315173078795514,0.046325179403299596,degrees,Lower is better; known height input
+roughness_contrast_response,0.34999993443489075,0.8500001430511475,normalized roughness,"Uniform vs checkerboard; sanity check, not accuracy"
