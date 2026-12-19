@@ -2,6 +2,9 @@
 
 A computer graphics project that generates approximate physically based rendering (PBR) texture maps from photographs of real-world surfaces. The texture generation pipeline supports standalone command-line usage and integration with a 3D renderer.
 
+Try it yourself:
+https://froklax.github.io/TK-CG-Material-Playground/
+
 ## 1. Project structure
 
 ```text
