@@ -126,7 +126,7 @@ python evaluate.py
 Evaluate the actual photographs (synthetic validation also runs automatically):
 
 ```bash
-python evaluate.py --input inputs/wall_uneven_lighting.jpg inputs/wall_side_lighting.jpg inputs/wall_angled_macro.jpg inputs/wood.jpeg inputs/fabric.jpeg
+python evaluate.py --input inputs/plastic_table_uneven_lighting.jpg inputs/plastic_table_side_lighting.jpg inputs/plastic_table_angled_macro.jpg inputs/wood.jpeg inputs/fabric.jpeg
 ```
 
 Custom resolutions and repeats:
